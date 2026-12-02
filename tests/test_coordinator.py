@@ -266,6 +266,40 @@ async def test_async_send_control_auth_error(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.asyncio
+async def test_async_send_control_tbox_refusal_raises(hass: HomeAssistant) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+    store = _store(hass, entry)
+    store.data = {
+        "token": "tok",
+        "vehicles": {
+            "v1": {"vehicle_id": "v1", "device_sn": "s1", "plate": "P", "model": "M"}
+        },
+    }
+    coordinator = CarlinkoCoordinator(hass, entry, store, MagicMock())
+    coordinator._vehicles["v1"] = VehicleRuntime(
+        vehicle_id="v1",
+        device_sn="s1",
+        meta=store.get_vehicle_meta("v1"),
+        vehicle_state=VehicleState(),
+    )
+
+    with patch.object(
+        coordinator.api,
+        "send_control",
+        new_callable=AsyncMock,
+        return_value={
+            "code": "0000",
+            "data": "s1__74010044",
+            "mode": "encrypted-relogin-retry",
+            "relogin_retried": True,
+        },
+    ):
+        with pytest.raises(HomeAssistantError):
+            await coordinator.async_send_control("740100", vehicle_id="v1")
+
+
+@pytest.mark.asyncio
 async def test_auth_failure_logs_warning(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
