@@ -175,7 +175,8 @@ async def test_image_front_from_store() -> None:
         "updated": 1700000000.0,
     }
     with patch(
-        "homeassistant.components.image.get_async_client", return_value=MagicMock()
+        "homeassistant.components.image.entity.get_async_client",
+        return_value=MagicMock(),
     ):
         entity = CarlinkoImage(coordinator, _spec("vehicle_front"), "veh-1")
     assert entity._attr_translation_key == "vehicle_front"
@@ -207,7 +208,8 @@ async def test_image_side_and_top_angles() -> None:
 
     coordinator.store.get_vehicle_image.side_effect = _img
     with patch(
-        "homeassistant.components.image.get_async_client", return_value=MagicMock()
+        "homeassistant.components.image.entity.get_async_client",
+        return_value=MagicMock(),
     ):
         side = CarlinkoImage(coordinator, _spec("vehicle_side"), "veh-1")
         top = CarlinkoImage(coordinator, _spec("vehicle_top"), "veh-1")

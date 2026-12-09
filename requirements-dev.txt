@@ -1,7 +1,9 @@
 # Test-only dependencies for the CarLinko HA integration.
 # Runtime (including Home Assistant for IDE / local typing): requirements.txt
+# pytest-homeassistant is the current Home Assistant test package. It tracks
+# the Home Assistant release. Do not use pytest-homeassistant-custom-component.
 pre-commit
 pytest
 pytest-asyncio
-pytest-homeassistant-custom-component
+pytest-homeassistant
 deep-translator

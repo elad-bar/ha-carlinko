@@ -6,7 +6,7 @@ Run `pytest` from the **repo root**. There is no coverage gate.
 
 ## Windows vs Linux
 
-[`tests/conftest.py`](../../tests/conftest.py) loads `pytest_homeassistant_custom_component` only when `fcntl` exists. Native Windows Python does not; those modules are skipped:
+[`tests/conftest.py`](../../tests/conftest.py) loads `pytest_homeassistant` only when `fcntl` exists. Native Windows Python does not; those modules are skipped:
 
 - `test_config_flow.py`
 - `test_coordinator.py`

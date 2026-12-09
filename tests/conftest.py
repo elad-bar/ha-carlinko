@@ -1,6 +1,6 @@
 """Pytest configuration.
 
-Loads ``pytest_homeassistant_custom_component.plugins`` on Unix (needs ``fcntl``).
+Loads ``pytest_homeassistant`` on Unix. Home Assistant imports ``fcntl``.
 On Windows, skip HA runtime test modules; CI (Linux) runs the full suite.
 """
 
@@ -26,8 +26,9 @@ try:
 except ImportError:
     _HASS_RUNTIME_AVAILABLE = False
 
+
 if _HASS_RUNTIME_AVAILABLE:
-    pytest_plugins = ("pytest_homeassistant_custom_component.plugins",)
+    pytest_plugins = ("pytest_homeassistant.plugins",)
 else:
     pytest_plugins = ()
 
@@ -37,13 +38,3 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool:
     if _HASS_RUNTIME_AVAILABLE:
         return False
     return collection_path.name in _HASS_TEST_FILES
-
-
-@pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(request: pytest.FixtureRequest):
-    """Load custom_components/ when the HA plugin is available."""
-    if not _HASS_RUNTIME_AVAILABLE:
-        yield
-        return
-    request.getfixturevalue("enable_custom_integrations")
-    yield
