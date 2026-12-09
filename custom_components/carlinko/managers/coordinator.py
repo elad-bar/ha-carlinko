@@ -54,6 +54,7 @@ from ..common.consts import (
     USER_AGENT,
     WS_SETUP_TIMEOUT_S,
 )
+from ..common.crypto import control_verdict
 from ..common.helpers import (
     interpret_device_locate_code,
     overlay_bool_caps,
@@ -1258,6 +1259,25 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="control_failed",
                 translation_placeholders={
                     "error": f"code={code} msg={result.get('msg')}"
+                },
+            )
+        accepted, res_code, reason = control_verdict(opcode, result.get("data"))
+        if not accepted:
+            if res_code == "44" and result.get("relogin_retried"):
+                reason = (
+                    "No operation permission (0x44) — refreshed the session and "
+                    "retried; if it still fails, this account is not authorised "
+                    "on the car's T-Box"
+                )
+            _LOGGER.warning(
+                f"remote control refused vehicle={partial_id(vid)} opcode={opcode} "
+                f"verdict=0x{res_code} mode={result.get('mode')} reason={reason}"
+            )
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="control_failed",
+                translation_placeholders={
+                    "error": reason or f"Car refused (0x{res_code})"
                 },
             )
         _LOGGER.debug("async_send_control result ok")

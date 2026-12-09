@@ -41,6 +41,11 @@ from ..common.consts import (
     WIN_BOOLS,
     WS_HOST_TMPL,
 )
+from ..common.crypto import (
+    build_control_payload,
+    control_verdict,
+    is_frame_rejected,
+)
 from ..common.helpers import (
     flag,
     flags,
@@ -54,7 +59,9 @@ from ..models.vehicle_images import image_urls_from_row
 _LOGGER = logging.getLogger(__name__)
 
 _HTTP_TIMEOUT = aiohttp.ClientTimeout(total=20)
-_QUERY_SKIP_PATHS = frozenset({"/user/login", "/user/vehicle/remoteControl"})
+_QUERY_SKIP_PATHS = frozenset(
+    {"/user/login", "/user/info", "/user/vehicle/remoteControl"}
+)
 _ACCOUNT_QUERY_KEYS = frozenset({"GET /pub/timestamp", "GET /user/vehicle"})
 
 
@@ -638,6 +645,137 @@ class ApiClient:
 
         return {}
 
+    def _vin_for(self, vehicle_id: str) -> str:
+        """Resolve VIN for one vehicle from store or cached /user/vehicle row."""
+        vid = str(vehicle_id or "").strip()
+        if not vid:
+            return ""
+        meta: dict[str, Any] = {}
+        if hasattr(self.store, "get_vehicle_meta"):
+            meta = self.store.get_vehicle_meta(vid) or {}
+        vin = str(meta.get("vin") or "").strip()
+        if vin and vin != "—":
+            return vin
+        row = self._veh_by_id.get(vid) or {}
+        vin = str(row.get("vin") or row.get("VIN") or "").strip()
+        return vin if vin and vin != "—" else ""
+
+    async def get_user_id(self, *, force: bool = False) -> str:
+        """Fetch and cache numeric CarLinko account id from GET /user/info."""
+        self.reload_ids_from_store()
+        cached = str(self.store.data.get("user_id") or "").strip()
+        if cached and not force:
+            return cached
+
+        _LOGGER.debug("GET /user/info")
+        try:
+            d = await self._request_authed(
+                lambda tok: self._get("/user/info", token=tok),
+                path="/user/info",
+            )
+        except Exception:
+            _LOGGER.warning("GET /user/info failed", exc_info=True)
+            return cached
+
+        if str(d.get("code") or "") not in (OK_CODE, "0"):
+            _LOGGER.warning(
+                f"/user/info failed code={d.get('code')} msg={d.get('msg')}"
+            )
+            return cached
+
+        data = d.get("data")
+        uid = ""
+        if isinstance(data, dict):
+            raw_uid = data.get("id")
+            if raw_uid is None or raw_uid == "":
+                raw_uid = data.get("userId")
+            if raw_uid is not None:
+                uid = str(raw_uid).strip()
+
+        if uid:
+            if uid != cached:
+                self.store.update(user_id=uid)
+                _LOGGER.info(f"cached CarLinko user_id={partial_id(uid)}")
+            return uid
+
+        return cached
+
+    def _encode_control_payload(self, plain: str, vin: str, user_id: str) -> str:
+        """Encrypt 74xx actuation opcodes when VIN + user_id are available."""
+        if plain.lower().startswith("74") and vin and user_id:
+            try:
+                return build_control_payload(plain, vin, user_id)
+            except Exception:
+                _LOGGER.warning("control payload encryption failed", exc_info=True)
+        return plain
+
+    async def _post_remote_control(
+        self,
+        vid: str,
+        dsn: str,
+        payload_data: str,
+        timeout: int,
+        post_timeout: aiohttp.ClientTimeout,
+    ) -> dict[str, Any]:
+        body = {
+            "vehicleId": vid,
+            "deviceSn": dsn,
+            "data": payload_data,
+            "timeOut": timeout,
+        }
+        return await self._signed_post(
+            "/user/vehicle/remoteControl",
+            body,
+            timeout=post_timeout,
+            include_timestamp_in_body=True,
+        )
+
+    async def _retry_control_on_0x44(
+        self,
+        *,
+        plain: str,
+        vid: str,
+        dsn: str,
+        vin: str,
+        uid: str,
+        mode: str,
+        timeout: int,
+        post_timeout: aiohttp.ClientTimeout,
+        response: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Re-login once and resend if T-Box returns 0x44 on a stale session."""
+        if str(response.get("code") or "") not in (OK_CODE, "0"):
+            return response
+        _, res_code, _ = control_verdict(plain, response.get("data"))
+        if res_code != "44":
+            return response
+
+        _LOGGER.warning(
+            f"remoteControl opcode={plain} vehicle={partial_id(vid)} "
+            "returned 0x44 (No operation permission); refreshing session "
+            "and retrying once"
+        )
+        try:
+            await self.login()
+        except AuthError:
+            raise
+        except Exception as err:
+            _LOGGER.warning(f"remoteControl 0x44 re-login failed: {err}")
+            return response
+
+        fresh_uid = await self.get_user_id(force=True) or uid
+        retry_data = (
+            self._encode_control_payload(plain, vin, fresh_uid)
+            if mode == "encrypted"
+            else plain
+        )
+        retried = await self._post_remote_control(
+            vid, dsn, retry_data, timeout, post_timeout
+        )
+        retried["mode"] = f"{mode}-relogin-retry"
+        retried["relogin_retried"] = True
+        return retried
+
     async def send_control(
         self,
         opcode,
@@ -646,7 +784,12 @@ class ApiClient:
         vehicle_id: str,
         device_sn: str | None = None,
     ):
-        """POST /user/vehicle/remoteControl for one vehicle."""
+        """POST /user/vehicle/remoteControl for one vehicle.
+
+        74xx actuation commands are AES-128-ECB encrypted (openlinko #18) with
+        automatic fallback if an older T-Box rejects the frame (__7404), and a
+        single re-login + retry if a stale long-lived session gets 0x44 (#26).
+        """
         self.reload_ids_from_store()
 
         vid, resolved_sn = self.ids_for(vehicle_id)
@@ -661,32 +804,71 @@ class ApiClient:
         except Exception:
             timeout = 20
 
-        body = {
-            "vehicleId": vid,
-            "deviceSn": dsn,
-            "data": str(opcode),
-            "timeOut": timeout,
-        }
+        plain = str(opcode).strip()
         post_timeout = aiohttp.ClientTimeout(total=timeout + 8)
 
-        d = await self._signed_post(
-            "/user/vehicle/remoteControl",
-            body,
-            timeout=post_timeout,
-            include_timestamp_in_body=True,
-        )
+        vin = ""
+        uid = ""
+        if plain.lower().startswith("74"):
+            vin = self._vin_for(vid)
+            if not vin:
+                try:
+                    await self.async_list_vehicles(force=True)
+                    vin = self._vin_for(vid)
+                except Exception:
+                    _LOGGER.debug("vehicle refresh for VIN failed", exc_info=True)
+            if vin:
+                uid = await self.get_user_id()
+
+        enc = self._encode_control_payload(plain, vin, uid)
+        prefer_plain = bool(self.store.data.get("control_plain"))
+        if enc == plain:
+            tries = [("plain", plain)]
+        elif prefer_plain:
+            tries = [("plain", plain), ("encrypted", enc)]
+        else:
+            tries = [("encrypted", enc), ("plain", plain)]
+
+        d: dict[str, Any] = {}
+        for i, (mode, payload_data) in enumerate(tries):
+            d = await self._post_remote_control(
+                vid, dsn, payload_data, timeout, post_timeout
+            )
+            d["mode"] = mode if i == 0 else f"{mode}-fallback"
+            if not is_frame_rejected(plain, d):
+                if len(tries) > 1 and prefer_plain != (mode == "plain"):
+                    self.store.update(control_plain=(mode == "plain"))
+                d = await self._retry_control_on_0x44(
+                    plain=plain,
+                    vid=vid,
+                    dsn=dsn,
+                    vin=vin,
+                    uid=uid,
+                    mode=mode,
+                    timeout=timeout,
+                    post_timeout=post_timeout,
+                    response=d,
+                )
+                break
 
         code = str(d.get("code") or "")
+        accepted, res_code, reason = control_verdict(plain, d.get("data"))
 
         _LOGGER.info(
-            f"remoteControl opcode={opcode} vehicle={partial_id(vid)} "
-            f"code={d.get('code')}"
+            f"remoteControl opcode={plain} vehicle={partial_id(vid)} "
+            f"mode={d.get('mode')} code={d.get('code')} verdict={res_code or 'n/a'}"
         )
 
         if code and code not in (OK_CODE, "0"):
             _LOGGER.warning(
-                f"remoteControl failed opcode={opcode} vehicle={partial_id(vid)} "
+                f"remoteControl failed opcode={plain} vehicle={partial_id(vid)} "
                 f"code={d.get('code')} msg={d.get('msg')}"
+            )
+        elif not accepted:
+            _LOGGER.warning(
+                f"remoteControl refused opcode={plain} vehicle={partial_id(vid)} "
+                f"mode={d.get('mode')} verdict=0x{res_code} reason={reason} "
+                f"data={d.get('data')}"
             )
 
         return d

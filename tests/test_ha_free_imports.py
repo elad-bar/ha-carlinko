@@ -20,6 +20,7 @@ _HA_FREE_MODULES = (
     "carlinko.managers.ws_client",
     "carlinko.managers.store",
     "carlinko.common.consts",
+    "carlinko.common.crypto",
 )
 
 
