@@ -4,7 +4,7 @@ How we write Python in this repo. Product rules (entities, opcodes, translations
 
 Formatting is [pre-commit](../../.pre-commit-config.yaml) (Black, isort, flake8, pyupgrade `--py39-plus`, bandit on `custom_components/`, prettier). Run `pre-commit run --all-files`. Do not hand-format against a different style.
 
-CI runs Python **3.13**. Black/pyupgrade still target **3.9+**. Runtime deps: [`requirements.txt`](../../requirements.txt). Test/hook deps: [`requirements-dev.txt`](../../requirements-dev.txt).
+CI runs Python **3.14**. Black/pyupgrade still target **3.9+**. Runtime deps: [`requirements.txt`](../../requirements.txt). Test/hook deps: [`requirements-dev.txt`](../../requirements-dev.txt).
 
 ## Directory structure
 

@@ -15,10 +15,10 @@ Concurrency cancels in-progress runs on the same ref.
 
 | Job            | Purpose                                                                                |
 | -------------- | -------------------------------------------------------------------------------------- |
-| **pre-commit** | Same hooks as local (`pre-commit run --all-files`) on Python 3.13                      |
+| **pre-commit** | Same hooks as local (`pre-commit run --all-files`) on Python 3.14                      |
 | **hassfest**   | Home Assistant integration validation                                                  |
 | **hacs**       | HACS action, `category: integration`                                                   |
-| **pytest**     | `pip install -r requirements.txt -r requirements-dev.txt` then `pytest` on Python 3.13 |
+| **pytest**     | `pip install -r requirements.txt -r requirements-dev.txt` then `pytest` on Python 3.14 |
 
 Do not add a CI job unless it is required for HACS/HA or a hard project invariant. Do not skip hooks (`--no-verify`) or drop a required job to land a PR.
 

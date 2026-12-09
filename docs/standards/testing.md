@@ -2,7 +2,7 @@
 
 Run `pytest` from the **repo root**. There is no coverage gate.
 
-[CI](ci.md) (Ubuntu, Python 3.13) is the authority for the **full** suite, including Home Assistant plugin tests.
+[CI](ci.md) (Ubuntu, Python 3.14) is the authority for the **full** suite, including Home Assistant plugin tests.
 
 ## Windows vs Linux
 
@@ -14,7 +14,7 @@ Run `pytest` from the **repo root**. There is no coverage gate.
 
 All other tests still run on a Windows host. A green native Windows `pytest` is **not** the same as CI if you changed config flow, coordinator, or setup/unload.
 
-**Full suite on a Windows machine:** run pytest in **Linux** — WSL2 or a Linux Docker container (Docker Engine). Inside that environment `fcntl` works and nothing is skipped. There is no checked-in image yet; any Python 3.13 Linux environment with `requirements.txt` + `requirements-dev.txt` is enough. Do not detect Docker from Windows `conftest` — if pytest is already in Linux, the skip does not apply.
+**Full suite on a Windows machine:** run pytest in **Linux** — WSL2 or a Linux Docker container (Docker Engine). Inside that environment `fcntl` works and nothing is skipped. There is no checked-in image yet; any Python 3.14 Linux environment with `requirements.txt` + `requirements-dev.txt` is enough. Do not detect Docker from Windows `conftest` — if pytest is already in Linux, the skip does not apply.
 
 ## What to test where
 
